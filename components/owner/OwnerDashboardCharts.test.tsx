@@ -8,7 +8,17 @@ it("restricts both queries to owner properties and does not load guest identity 
   vi.stubGlobal("React", React);
   await OwnerDashboardCharts({ propertyIds: ["own"], now: new Date("2026-10-15") });
   for (const query of [mocks.bookings, mocks.reports]) expect(query.mock.calls[0][0].where.propertyId).toEqual({ in: ["own"] });
-  expect(mocks.bookings.mock.calls[0][0].where.bookingStatus.in).toEqual(["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"]);
+  const { where, select } = mocks.bookings.mock.calls[0][0];
+  const range = { gte: new Date("2025-11-01"), lt: new Date("2026-11-01") };
+  expect(where).toMatchObject({
+    bookingStatus: { not: "CANCELLED" },
+    guestName: { not: "CLOSED" },
+    OR: [
+      { bookingStatus: { in: ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"] } },
+      { OR: [{ accountingMonth: range }, { accountingMonth: null, checkOut: range }] },
+    ],
+  });
+  expect(select.accountingMonth).toBe(true);
   expect(mocks.bookings.mock.calls[0][0].select).not.toHaveProperty("guestName");
   expect(mocks.bookings.mock.calls[0][0].select).not.toHaveProperty("internalNotes");
 });

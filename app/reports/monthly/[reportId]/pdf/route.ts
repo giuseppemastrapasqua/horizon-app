@@ -8,7 +8,7 @@ import {
 } from "@/lib/pdf/finance-report";
 
 import { prisma } from "@/lib/prisma";
-import { buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
+import { buildLegacyBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import { requirePropertyAccess, requireUser } from "@/lib/auth/guards";
 
 import {
@@ -166,7 +166,7 @@ export async function GET(
         propertyId: report.property.id,
 
         bookingStatus: { not: "CANCELLED" },
-        ...buildBookingAccountingPeriodWhere({
+        ...buildLegacyBookingAccountingPeriodWhere({
           monthStart,
           nextMonthStart,
         }),

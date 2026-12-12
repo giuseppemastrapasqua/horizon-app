@@ -1,4 +1,4 @@
-import { buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
+import { bookingRevenueEligibilityWhere, buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import {
   financePreviewPropertySelect,
   type FinancePreviewProperty,
@@ -27,10 +27,7 @@ export async function loadPreviewProperty({
 
         bookings: {
           where: {
-            bookingStatus: {
-              not: "CANCELLED",
-            },
-
+            ...bookingRevenueEligibilityWhere,
             ...buildBookingAccountingPeriodWhere({
               monthStart,
               nextMonthStart,

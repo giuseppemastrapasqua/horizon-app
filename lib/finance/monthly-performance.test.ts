@@ -31,6 +31,15 @@ describe("monthly performance", () => {
     expect(metrics.occupiedNights).toBe(2);
     expect(metrics.revenues).toEqual([]);
   });
+  it("moves revenue but not occupied nights when the month is explicitly assigned", () => {
+    const reassigned = { ...stay, accountingMonth: start };
+    expect(monthlyPerformance(["own"], [reassigned], start, end).revenues[0]?.gross).toBe(300);
+    const november = new Date("2026-11-01T00:00:00Z");
+    const december = new Date("2026-12-01T00:00:00Z");
+    const stays = [{ ...stay, accountingMonth: november }];
+    expect(monthlyPerformance(["own"], stays, start, end)).toMatchObject({ occupiedNights: 1, revenues: [] });
+    expect(monthlyPerformance(["own"], stays, november, december)).toMatchObject({ occupiedNights: 0, revenues: [{ gross: 300 }] });
+  });
   it("ignores foreign and cancelled bookings and deduplicates overlapping nights", () => {
     const metrics = monthlyPerformance(
       ["own"],

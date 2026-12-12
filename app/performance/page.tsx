@@ -4,6 +4,7 @@ import { Navigation } from "@/components/Navigation";
 import { getAccessiblePropertyIds, requireRoles } from "@/lib/auth/guards";
 import { prisma } from "@/lib/prisma";
 import { monthlyPerformance } from "@/lib/finance/monthly-performance";
+import { bookingRevenueEligibilityWhere, buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import { scopedPropertyFilter } from "@/lib/owners/portal-policy";
 
 export default async function PerformancePage({
@@ -35,14 +36,17 @@ export default async function PerformancePage({
       propertyId: scopedPropertyFilter(
         selectedProperties.map((property) => property.id),
       ),
-      bookingStatus: { not: "CANCELLED" },
-      checkIn: { lt: end },
-      checkOut: { gte: start },
+      ...bookingRevenueEligibilityWhere,
+      OR: [
+        { checkIn: { lt: end }, checkOut: { gt: start } },
+        buildBookingAccountingPeriodWhere({ monthStart: start, nextMonthStart: end }),
+      ],
     },
     select: {
       propertyId: true,
       checkIn: true,
       checkOut: true,
+      accountingMonth: true,
       nights: true,
       grossAmount: true,
       currency: true,
@@ -67,7 +71,7 @@ export default async function PerformancePage({
       <Navigation />
       <AppShell
         title="Performance del mese"
-        subtitle="Occupazione del portfolio attuale e ricavi riconosciuti nel mese di check-out."
+        subtitle="Notti occupate per data di soggiorno e ricavi per mese di check-out, salvo competenze esplicite."
       >
         <Link href="/dashboard">← Dashboard</Link>
         <form method="get" className="my-5 flex flex-wrap items-end gap-4">

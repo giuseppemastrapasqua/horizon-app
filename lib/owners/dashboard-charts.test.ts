@@ -17,6 +17,17 @@ describe("owner portfolio charts", () => {
     const result = buildOwnerCharts(["own"], [booking, { ...booking, currency: "USD", grossAmount: 100 }, { ...booking, propertyId: "foreign", grossAmount: 99999 }], [], now);
     expect(result.financial.map(group => [group.currency, group.months[11].gross])).toEqual([["EUR", 360], ["USD", 100]]);
   });
+  it("uses explicit accounting months for gross, ADR and channel totals, never for occupancy", () => {
+    const result = buildOwnerCharts(["own"], [
+      { ...booking, channel: "AIRBNB", accountingMonth: new Date("2026-09-01") },
+      { ...booking, channel: "DIRECT", accountingMonth: new Date("2026-11-01"), grossAmount: 999 },
+      { ...booking, channel: "VRBO", bookingStatus: "CANCELLED", grossAmount: 999 },
+    ], [], now);
+    expect(result.financial[0].months[10]).toMatchObject({ gross: 360, adr: 180 });
+    expect(result.financial[0].months[11].gross).toBe(0);
+    expect(result.financial[0].channels).toEqual([{ label: "AIRBNB", value: 360 }]);
+    expect(result.occupancy.slice(-2).map(({ nights }) => nights)).toEqual([1, 1]);
+  });
   it("uses saved totals including adjustments and does not fabricate missing report months", () => {
     const result = buildOwnerCharts(["own"], [], [{ referenceMonth: new Date("2026-10-01"), currency: "EUR", finalAmount: "123.45", adjustments: [{ amount: "-3.45" }] }], now);
     expect(result.financial[0].months[11].net).toBe(120);

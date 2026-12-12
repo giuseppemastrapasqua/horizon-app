@@ -1,4 +1,5 @@
 import { buildBookingFinanceBreakdown } from "@/lib/finance/calculations/build-booking-finance-breakdown";
+import { bookingRevenueEligibilityWhere, buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import { OwnerQuotaReports } from "./OwnerQuotaReports";
 import { ownerQuotaReports } from "@/lib/owners/revenue-share-access";
 import { OwnerReportBookingDetails } from "./OwnerReportBookingDetails";
@@ -95,8 +96,8 @@ export async function OwnerDashboard() {
     prisma.booking.findMany({
       where: {
         propertyId: { in: ids },
-        bookingStatus: { not: "CANCELLED" },
-        checkOut: { gte: month, lt: nextMonth },
+        ...bookingRevenueEligibilityWhere,
+        ...buildBookingAccountingPeriodWhere({ monthStart: month, nextMonthStart: nextMonth }),
       },
       select: { grossAmount: true, currency: true, nights: true },
     }),
@@ -132,13 +133,13 @@ export async function OwnerDashboard() {
         </div>
         <div className={card}>
           <p className="text-sm text-white/60">
-            Soggiorni conclusi questo mese
+            Prenotazioni di competenza del mese
           </p>
           <p className="mt-2 text-3xl">{bookings.length}</p>
         </div>
         <div className={card}>
           <p className="text-sm text-white/60">
-            Ricavi lordi del mese di check-out
+            Ricavi lordi di competenza del mese
           </p>
           <p className="mt-2 text-2xl">
             {[...amounts]

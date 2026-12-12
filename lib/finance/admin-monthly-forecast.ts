@@ -1,9 +1,11 @@
+import { bookingAccountingDate } from "./preview/booking-accounting-period";
+
 export type ForecastBooking = { propertyId:string; propertyName:string; currency:string; bookingStatus:string; checkOut:Date; accountingMonth:Date|null; gross:number; cleaning:number; pm:number; vat:number; vatMode:string; f24:number; ota:number|null };
 export type ForecastMonth = { month:string; count:number; gross:number; ota:number; cleaning:number; management:number; managementVat:number; ownerNet:number; companyMargin:number; missing:string[]; reportedGross:number; reportedOwnerNet:number; reports:number };
 export function buildAdminMonthlyForecast(bookings:ForecastBooking[],year:number):ForecastMonth[]{
  const rows=Array.from({length:12},(_,i)=>({month:`${year}-${String(i+1).padStart(2,"0")}`,count:0,gross:0,ota:0,cleaning:0,management:0,managementVat:0,ownerNet:0,companyMargin:0,missing:[] as string[],reportedGross:0,reportedOwnerNet:0,reports:0}));
  for(const b of bookings){
-  const date=b.accountingMonth??b.checkOut;
+  const date=bookingAccountingDate(b);
   if(b.bookingStatus==="CANCELLED" || date.getUTCFullYear()!==year) continue;
   const row=rows[date.getUTCMonth()];
   if(b.currency!=="EUR"){if(!row.missing.includes(b.propertyName))row.missing.push(b.propertyName);continue;}

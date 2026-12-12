@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { buildOwnerCharts, ownerChartWindow } from "@/lib/owners/dashboard-charts";
+import { bookingRevenueEligibilityWhere, buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import { OwnerCharts } from "./OwnerCharts";
 
 export async function OwnerDashboardCharts({ propertyIds, now }: { propertyIds: string[]; now: Date }) {
@@ -7,8 +8,15 @@ export async function OwnerDashboardCharts({ propertyIds, now }: { propertyIds: 
   const { from, to } = ownerChartWindow(now);
   const [bookings, reports] = await Promise.all([
     prisma.booking.findMany({
-      where: { propertyId: { in: propertyIds }, bookingStatus: { in: ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"] }, checkIn: { lt: to }, checkOut: { gte: from } },
-      select: { propertyId: true, checkIn: true, checkOut: true, nights: true, channel: true, currency: true, grossAmount: true },
+      where: {
+        propertyId: { in: propertyIds },
+        ...bookingRevenueEligibilityWhere,
+        OR: [
+          { bookingStatus: { in: ["CONFIRMED", "CHECKED_IN", "CHECKED_OUT"] }, checkIn: { lt: to }, checkOut: { gt: from } },
+          buildBookingAccountingPeriodWhere({ monthStart: from, nextMonthStart: to }),
+        ],
+      },
+      select: { propertyId: true, checkIn: true, checkOut: true, accountingMonth: true, bookingStatus: true, nights: true, channel: true, currency: true, grossAmount: true },
     }),
     prisma.financeReport.findMany({
       where: { propertyId: { in: propertyIds }, referenceMonth: { gte: from, lt: to } },

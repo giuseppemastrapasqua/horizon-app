@@ -14,7 +14,7 @@ import {
   deleteFinanceReportAdjustmentAction,
 } from "./actions";
 import { prisma } from "@/lib/prisma";
-import { buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
+import { buildLegacyBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import { requirePropertyAccess } from "@/lib/auth/guards";
 
 import {
@@ -178,7 +178,7 @@ export default async function FinanceReportDetailPage({
         bookingStatus: {
           not: "CANCELLED",
         },
-        ...buildBookingAccountingPeriodWhere({
+        ...buildLegacyBookingAccountingPeriodWhere({
           monthStart,
           nextMonthStart,
         }),

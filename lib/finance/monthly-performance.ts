@@ -1,7 +1,10 @@
+import { bookingAccountingDate } from "./preview/booking-accounting-period";
+
 type Stay = {
   propertyId: string;
   checkIn: Date;
   checkOut: Date;
+  accountingMonth?: Date | null;
   nights: number;
   grossAmount: unknown;
   currency: string;
@@ -47,7 +50,8 @@ export function monthlyPerformance(
       if (!occupied.has(key)) dailyOccupied[(day - start.getTime()) / dayMs]++;
       occupied.add(key);
     }
-    if (stay.checkOut >= start && stay.checkOut < end) {
+    const recognizedAt = bookingAccountingDate(stay);
+    if (recognizedAt >= start && recognizedAt < end) {
       const previous = revenues.get(stay.currency) ?? {
         gross: 0,
         nights: 0,

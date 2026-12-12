@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CommissionInvoicePrerequisiteError } from "@/lib/invoices/commission-invoice-errors";
+import { createReportBookingSnapshot } from "./report-booking-snapshot";
 
 const buildFinancePreviewMock = vi.hoisted(() => vi.fn());
 const getPropertyOtaCommissionByChannelMock = vi.hoisted(() => vi.fn());
 const propertyFindUniqueMock = vi.hoisted(() => vi.fn());
 const transactionMock = vi.hoisted(() => vi.fn());
 const financeReportCreateMock = vi.hoisted(() => vi.fn());
+const savedReportsMock = vi.hoisted(() => vi.fn());
 const auditLogMock = vi.hoisted(() => vi.fn());
 const upsertCommissionInvoiceDraftMock = vi.hoisted(() => vi.fn());
 
@@ -21,7 +23,7 @@ vi.mock("@/lib/finance/get-property-ota-commissions", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    financeReport: { findMany: vi.fn().mockResolvedValue([]) },
+    financeReport: { findMany: savedReportsMock },
     property: {
       findUnique: propertyFindUniqueMock,
     },
@@ -61,6 +63,7 @@ const report = {
 describe("createFinanceReport", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    savedReportsMock.mockResolvedValue([]);
 
     buildFinancePreviewMock.mockResolvedValue({
       property: {
@@ -137,6 +140,40 @@ describe("createFinanceReport", () => {
     });
 
     expect(upsertCommissionInvoiceDraftMock).toHaveBeenCalledOnce();
+    expect(financeReportCreateMock).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ formulaSnapshot: expect.objectContaining({
+        bookingAccountingPolicy: "CHECKOUT_V1",
+        bookingDetail: { version: 1, bookings: [] },
+      }) }),
+    }));
+  });
+
+  it("non genera una seconda quota se il soggiorno è già nel dettaglio salvato di un altro mese", async () => {
+    const stay = {
+      id: "cross-month",
+      checkIn: new Date("2026-08-31T00:00:00Z"),
+      checkOut: new Date("2026-09-02T00:00:00Z"),
+      nights: 2,
+      guests: 2,
+      channel: "AIRBNB",
+      currency: "EUR",
+    };
+    const preview = await buildFinancePreviewMock();
+    buildFinancePreviewMock.mockResolvedValueOnce({ ...preview, bookings: [stay] });
+    const bookingDetail = createReportBookingSnapshot([stay], [{
+      grossBooking: 200, otaCommission: 30, cleaningCost: 60, grossProperty: 110,
+      managementCommission: 22, managementCommissionTaxableBase: 22,
+      managementCommissionVat: 0, managementCommissionTotal: 22, taxAmount: null,
+      otherAmount: null, netProperty: 88,
+    }]);
+    savedReportsMock.mockResolvedValueOnce([{
+      referenceMonth: new Date("2026-08-01T00:00:00Z"),
+      formulaSnapshot: { bookingDetail },
+    }]);
+    await expect(createFinanceReport({ propertyId: "property-1", referenceMonth }))
+      .rejects.toThrow("già nel rendiconto del 2026-08");
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(upsertCommissionInvoiceDraftMock).not.toHaveBeenCalled();
   });
 
   it("propaga gli errori inattesi della generazione fattura", async () => {

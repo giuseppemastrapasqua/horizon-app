@@ -5,7 +5,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }))
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
 import { saveAccounting } from "./actions";
 import { initialAccounting } from "@/lib/business-accounting/config";
-import { navigationForRole } from "@/lib/auth/navigation-policy";
+import { sectionsForRole } from "@/lib/workspace/sections";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -41,8 +41,10 @@ it("rejects malformed input before any transaction", async () => {
   expect((await saveAccounting(2010, 0, initialAccounting)).ok).toBe(false);
   expect(mocks.transaction).not.toHaveBeenCalled();
 });
-it("keeps private accounting out of every other role menu", () => {
-  const items = [{ href: "/business-accounting", operatorVisible: true }];
-  for (const role of ["MANAGER", "OWNER", "OPERATOR", "FINANCE_ADMIN", "SYSTEM_AI"]) expect(navigationForRole(items, role)).toEqual([]);
-  expect(navigationForRole(items, "SUPER_ADMIN")).toEqual(items);
+it("shows private accounting in the accounting hub only for the super admin", () => {
+  const linksFor = (role: string) => sectionsForRole("accounting", role).map(({ href }) => href);
+  for (const role of ["MANAGER", "OWNER", "OPERATOR", "FINANCE_ADMIN", "SYSTEM_AI"]) {
+    expect(linksFor(role)).not.toContain("/business-accounting");
+  }
+  expect(linksFor("SUPER_ADMIN")).toContain("/business-accounting");
 });

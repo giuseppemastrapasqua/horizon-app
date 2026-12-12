@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { ownerBookingLabel } from "@/lib/owners/portal-policy";
-import { buildBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
+import { buildLegacyBookingAccountingPeriodWhere } from "@/lib/finance/preview/booking-accounting-period";
 import type { readReportBookingSnapshot } from "@/lib/finance/report-booking-snapshot";
 const money = (value: number | null, currency: string) => value === null ? "Non disponibile" : new Intl.NumberFormat("it-IT", { style: "currency", currency }).format(value);
 const date = (value: Date) => value.toLocaleDateString("it-IT", { timeZone: "UTC" });
@@ -11,7 +11,7 @@ export async function OwnerReportBookingDetails({ propertyId, month, currency, g
   const monthStart = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1));
   const nextMonthStart = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1));
   const bookings = saved ?? await prisma.booking.findMany({
-    where: { propertyId, bookingStatus: { not: "CANCELLED" }, ...buildBookingAccountingPeriodWhere({ monthStart, nextMonthStart }) },
+    where: { propertyId, bookingStatus: { not: "CANCELLED" }, ...buildLegacyBookingAccountingPeriodWhere({ monthStart, nextMonthStart }) },
     select: { id: true, checkIn: true, checkOut: true, nights: true, guests: true, channel: true, currency: true, grossAmount: true },
     orderBy: [{ checkIn: "asc" }, { id: "asc" }],
   });

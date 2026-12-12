@@ -1,5 +1,5 @@
 import { readRevenueSplit } from "@/lib/finance/report-revenue-split";
-import { createReportBookingSnapshot } from "@/lib/finance/report-booking-snapshot";
+import { createReportBookingSnapshot, readReportBookingSnapshot } from "@/lib/finance/report-booking-snapshot";
 import { AuditAction } from "@prisma/client";
 
 import {
@@ -78,6 +78,25 @@ export async function createFinanceReport({
     referenceMonth: monthStart,
     calculation,
   } = preview;
+
+  const savedReports = await prisma.financeReport.findMany({
+    where: { propertyId: property.id },
+    orderBy: { referenceMonth: "desc" },
+    select: { referenceMonth: true, formulaSnapshot: true },
+  });
+  const candidateBookingIds = new Set(bookings.map(({ id }) => id));
+  if (candidateBookingIds.size) {
+    for (const savedReport of savedReports) {
+      if (savedReport.referenceMonth.getTime() === monthStart.getTime()) continue;
+      const snapshot = savedReport.formulaSnapshot;
+      if (snapshot && typeof snapshot === "object" && "reportState" in snapshot && snapshot.reportState === "PROVISIONAL") continue;
+      const savedBookings = readReportBookingSnapshot(snapshot);
+      if (savedBookings?.some(({ id }) => candidateBookingIds.has(id))) {
+        const period = savedReport.referenceMonth.toISOString().slice(0, 7);
+        throw new Error(`Una o più prenotazioni sono già nel rendiconto del ${period}. Verifica la competenza prima di generare un nuovo rendiconto.`);
+      }
+    }
+  }
 
   const currencies = Array.from(
     new Set(
@@ -295,11 +314,8 @@ export async function createFinanceReport({
         };
 
   // Carry forward the saved ownership policy without creating additional accounting reports.
-  const previousReports = await prisma.financeReport.findMany({
-    where: { propertyId: property.id, referenceMonth: { lte: monthStart } },
-    orderBy: { referenceMonth: "desc" }, select: { formulaSnapshot: true },
-  });
-  const revenueSplit = previousReports.map(r => readRevenueSplit(r.formulaSnapshot, monthStart)).find(Boolean);
+  const revenueSplit = savedReports.filter(r => r.referenceMonth <= monthStart)
+    .map(r => readRevenueSplit(r.formulaSnapshot, monthStart)).find(Boolean);
 
   const reportRules =
     calculation?.rules ?? [];
@@ -343,7 +359,7 @@ export async function createFinanceReport({
               formula?.name ??
               HORIZON_STANDARD_NAME,
 
-            formulaSnapshot: { ...formulaSnapshot, ...(revenueSplit ? { revenueSplit } : {}), bookingDetail: createReportBookingSnapshot(bookings, bookingBreakdowns) },
+            formulaSnapshot: { ...formulaSnapshot, ...(revenueSplit ? { revenueSplit } : {}), bookingAccountingPolicy: "CHECKOUT_V1", bookingDetail: createReportBookingSnapshot(bookings, bookingBreakdowns) },
 
             rules: {
               create:

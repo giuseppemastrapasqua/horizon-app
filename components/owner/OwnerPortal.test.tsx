@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   booking: vi.fn(),
   tasks: vi.fn(),
   reports: vi.fn(),
+  properties: vi.fn(),
   documents: vi.fn(),
   propertyDocuments: vi.fn(),
 }));
@@ -27,6 +28,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     booking: { findMany: mocks.bookings, findFirst: mocks.booking },
+    property: { findMany: mocks.properties },
     task: { findMany: mocks.tasks },
     financeReport: { findMany: mocks.reports },
     document: { findMany: mocks.documents },
@@ -36,12 +38,13 @@ vi.mock("@/lib/prisma", () => ({
 import {
   OwnerBookingDetail,
   OwnerBookings,
+  OwnerDashboard,
   OwnerDocuments,
   OwnerTasks,
 } from "./OwnerPortal";
 
 describe("OWNER server data projections", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal("React", React);
@@ -51,10 +54,23 @@ describe("OWNER server data projections", () => {
       mocks.bookings,
       mocks.tasks,
       mocks.reports,
+      mocks.properties,
       mocks.documents,
       mocks.propertyDocuments,
     ])
       query.mockResolvedValue([]);
+  });
+  it("uses the same checkout and explicit competence rules as Finance for the owner totals", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-12T12:00:00Z"));
+    await OwnerDashboard();
+    const range = { gte: new Date("2026-10-01"), lt: new Date("2026-11-01") };
+    expect(mocks.bookings.mock.calls[0][0].where).toEqual({
+      propertyId: { in: ["owned-property"] },
+      bookingStatus: { not: "CANCELLED" },
+      guestName: { not: "CLOSED" },
+      OR: [{ accountingMonth: range }, { accountingMonth: null, checkOut: range }],
+    });
   });
   it("cannot replace the portfolio scope by choosing a foreign property", async () => {
     await OwnerBookings({ propertyId: "foreign-property" });

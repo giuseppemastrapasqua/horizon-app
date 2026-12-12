@@ -2,6 +2,12 @@
 
 Route `/business-accounting?year=2026`. SUPER_ADMIN only, each authenticated user sees and writes only their own annual ledger. OWNER navigation remains unchanged. Annual configuration stored in BusinessAccounting with a user/year unique constraint, optimistic version and atomic audit snapshot. No owner reports, contractual fees or invoice logic changed.
 
+## Competenza e previsione MPM
+
+- Nuovi rendiconti, riepilogo Finance, metriche Owner e grafici leggono la competenza esplicita salvata oppure il mese di check-out, per ogni canale. Le notti occupate seguono invece le date del soggiorno. I costi operativi di pulizia continuano a seguire la data del check-out.
+- Il riepilogo MPM usa il compenso e l’eventuale quota IVA dalle impostazioni dell’alloggio, senza scorporare un 22% fisso. I valori previsti non certificano incassi o bonifici. I documenti già generati non cambiano.
+- Prima di attivare il flusso su dati operativi, provare un mese chiuso e quello precedente su due alloggi. Controllare i soggiorni a cavallo di mese contro i rendiconti già emessi e i prospetti OTA. Horizon segnala una prenotazione già presente nel dettaglio salvato di un altro rendiconto. Per i rendiconti storici privi di dettaglio la verifica va fatta con il prospetto originale.
+
 ## Automatic document sources
 
 The page now loads sources directly on every visit and Refresh from Horizon. No imports or copied movement rows are persisted, so source edits update totals and cannot accumulate duplicate ledger entries. Uses referenceMonth for invoices and owner reports; checkout month for collaborator cleaning costs.

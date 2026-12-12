@@ -1,5 +1,7 @@
 ﻿import { prisma } from "@/lib/prisma";
 
+import { bookingRevenueEligibilityWhere, buildBookingAccountingPeriodWhere } from "./preview/booking-accounting-period";
+
 const MONTHS = 12;
 
 type DashboardPropertyRef = {
@@ -71,14 +73,8 @@ export async function getDashboardFinanceCharts(
           propertyId: {
             in: propertyIds,
           },
-          bookingStatus: {
-            not: "CANCELLED",
-          },
-          guestName: { not: "CLOSED" },
-          OR: [
-            { accountingMonth: { gte: firstMonth, lt: nextMonth } },
-            { accountingMonth: null, checkOut: { gte: firstMonth, lt: nextMonth } },
-          ],
+          ...bookingRevenueEligibilityWhere,
+          ...buildBookingAccountingPeriodWhere({ monthStart: firstMonth, nextMonthStart: nextMonth }),
         },
         select: {
           propertyId: true,
