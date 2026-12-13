@@ -58,6 +58,13 @@ export function parseStayQuoteAmount(raw: string): number | null {
   return null;
 }
 
+export function parseStayDiscountPercent(raw: string): number | null {
+  const value = raw.trim().replace(/\s*%$/, "");
+  if (!/^\d{1,3}(?:[.,]\d{1,2})?$/.test(value)) return null;
+  const percent = Number(value.replace(",", "."));
+  return percent < 100 ? percent : null;
+}
+
 export function simulateStay(input: StayQuoteInput) {
   if (!validStay(input) || !validAmount(input.gross) || cents(input.gross) <= 0) return { status: "invalid" } as const;
   const gross = cents(input.gross);
@@ -110,4 +117,31 @@ export function estimateGrossForOwnerTarget(input: StayTargetInput) {
     status: "ok", target, gross: low, averagePerNight: Math.round(low / input.nights),
     owner: net.owner, prudent,
   } as const;
+}
+
+export function estimateListPriceForFinal({ finalPrice, effectiveDiscountPercent, nonDiscountable }: {
+  finalPrice: number;
+  effectiveDiscountPercent: number;
+  nonDiscountable: number;
+}) {
+  if (!validAmount(finalPrice) || cents(finalPrice) <= 0 || !validAmount(nonDiscountable) ||
+    !validRate(effectiveDiscountPercent) || effectiveDiscountPercent >= 100) return { status: "invalid" } as const;
+  const discountBasisPoints = Math.round(effectiveDiscountPercent * 100);
+  if (discountBasisPoints >= 10_000) return { status: "invalid" } as const;
+
+  const target = cents(finalPrice);
+  const exempt = cents(nonDiscountable);
+  if (exempt > target) return { status: "exempt-over-target" } as const;
+  // The guest total is nondecreasing by steps of zero or one cent. Rounding the
+  // deduction up at ties avoids promising more than the simulated final price.
+  const finalForList = (list: number) => list - Math.round((list - exempt) * discountBasisPoints / 10_000);
+  let low = target;
+  let high = cents(MAX_GROSS_EUR);
+  if (finalForList(high) < target) return { status: "unreachable" } as const;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (finalForList(mid) >= target) high = mid;
+    else low = mid + 1;
+  }
+  return { status: "ok", listPrice: low, finalPrice: target, deduction: low - target } as const;
 }

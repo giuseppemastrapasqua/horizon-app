@@ -1,7 +1,10 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { estimateGrossForOwnerTarget, parseStayQuoteAmount, simulateStay, type StayQuoteInput } from "@/lib/revenue/control/simulate-stay";
+import {
+  estimateGrossForOwnerTarget, estimateListPriceForFinal, parseStayDiscountPercent,
+  parseStayQuoteAmount, simulateStay, type StayQuoteInput,
+} from "@/lib/revenue/control/simulate-stay";
 
 type Props = {
   maxGuests: number;
@@ -29,6 +32,10 @@ export function PricingQuotePanel({
   const [result, setResult] = useState<{
     quote: ReturnType<typeof simulateStay> | null;
     target: ReturnType<typeof estimateGrossForOwnerTarget> | null;
+    promotion: {
+      fromTarget: boolean;
+      estimate: ReturnType<typeof estimateListPriceForFinal> | { status: "missing-final" };
+    } | null;
   } | null>(null);
   const fields = [1, 2, 3];
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -37,6 +44,9 @@ export function PricingQuotePanel({
     const selected = channels.find(({channel}) => channel === param(data, "quoteChannel"));
     const grossText = param(data, "quoteGross");
     const targetText = param(data, "quoteTarget");
+    const discountText = param(data, "quoteDiscount");
+    const exemptText = param(data, "quoteExempt");
+    const gross = parseStayQuoteAmount(grossText) ?? NaN;
     const pricing = {
       nights: wholeNumber(param(data, "quoteNights")),
       guests: wholeNumber(param(data, "quoteGuests")),
@@ -47,24 +57,33 @@ export function PricingQuotePanel({
       managementVatMode,
       otaPercent: selected?.percent ?? null,
     };
-    setResult({
-      quote: grossText || !targetText ? simulateStay({
-        ...pricing,
-        gross: parseStayQuoteAmount(grossText) ?? NaN,
-        comparableBasisConfirmed: param(data, "quoteComparable") === "yes",
-        quotes: fields.map(index => ({
-          listing: param(data, "listing" + index),
-          gross: parseStayQuoteAmount(param(data, "comp" + index)) ?? NaN,
-        })),
-      }) : null,
-      target: targetText ? estimateGrossForOwnerTarget({
-        ...pricing,
-        targetOwner: parseStayQuoteAmount(targetText) ?? NaN,
-      }) : null,
-    });
+    const quote = grossText || !targetText ? simulateStay({
+      ...pricing,
+      gross,
+      comparableBasisConfirmed: param(data, "quoteComparable") === "yes",
+      quotes: fields.map(index => ({
+        listing: param(data, "listing" + index),
+        gross: parseStayQuoteAmount(param(data, "comp" + index)) ?? NaN,
+      })),
+    }) : null;
+    const target = targetText ? estimateGrossForOwnerTarget({
+      ...pricing,
+      targetOwner: parseStayQuoteAmount(targetText) ?? NaN,
+    }) : null;
+    const finalPrice = target?.status === "ok" ? target.gross / 100 : quote?.status === "ok" ? gross : null;
+    const promotion = discountText || exemptText ? {
+      fromTarget: target?.status === "ok",
+      estimate: finalPrice === null ? { status: "missing-final" } as const : estimateListPriceForFinal({
+        finalPrice,
+        effectiveDiscountPercent: parseStayDiscountPercent(discountText) ?? NaN,
+        nonDiscountable: exemptText ? (parseStayQuoteAmount(exemptText) ?? NaN) : 0,
+      }),
+    } : null;
+    setResult({ quote, target, promotion });
   }
   const netQuote = result?.quote;
   const targetQuote = result?.target;
+  const promo = result?.promotion?.estimate;
 
   return <section className="mb-5 rounded-2xl border border-white/10 bg-white/[0.035] p-5">
     <h2 className="text-xl text-[#D8B367]">Simulatore del soggiorno</h2>
@@ -84,6 +103,14 @@ export function PricingQuotePanel({
         <summary className="cursor-pointer text-[#D8B367]">Calcola il lordo da un netto obiettivo</summary>
         <label className={`${label} mt-3 max-w-xs`}>Netto obiettivo del soggiorno €<input className={field} name="quoteTarget" inputMode="decimal" placeholder="es. 800,00" /></label>
         <p className="mt-2 text-xs text-white/60">Importo per l’intero soggiorno, prima delle imposte. Puoi lasciare vuoto il totale soggiorno.</p>
+      </details>
+      <details>
+        <summary className="cursor-pointer text-[#D8B367]">Calcola il listino prima degli sconti</summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <label className={label}>Sconto effettivo %<input className={field} name="quoteDiscount" inputMode="decimal" placeholder="es. 20" /></label>
+          <label className={label}>Quota non scontabile €<input className={field} name="quoteExempt" inputMode="decimal" placeholder="es. 70,00" /></label>
+        </div>
+        <p className="mt-2 text-xs text-white/60">Inserisci lo sconto complessivo effettivo, senza sommare le singole promozioni. Lascia vuota la quota se lo sconto si applica al totale. Se indichi anche un netto obiettivo valido, il listino parte dal lordo calcolato per quell’obiettivo.</p>
       </details>
       <details>
         <summary className="cursor-pointer text-[#D8B367]">Confronta tre offerte del mercato</summary>
@@ -116,6 +143,17 @@ export function PricingQuotePanel({
       {targetQuote.status === "invalid" && <p className="text-amber-200">Controlla il netto obiettivo, la durata e il numero di ospiti.</p>}
       {targetQuote.status === "missing-fees" && <p className="text-amber-200">Lordo non calcolabile. Manca almeno un costo o una commissione valida nelle impostazioni.</p>}
       {targetQuote.status === "unreachable" && <p className="text-amber-200">Non è stato trovato un lordo entro il limite del simulatore di 100.000 € che raggiunga questo obiettivo con i costi impostati.</p>}
+    </div>}
+    {promo && <div role="status" className="mt-4 space-y-2 text-sm">
+      {promo.status === "ok" && <>
+        <p>Listino stimato prima degli sconti <strong className="text-[#D8B367]">{euro(promo.listPrice)}</strong></p>
+        <p>Sconto stimato {euro(promo.deduction)} · prezzo finale {euro(promo.finalPrice)}{result?.promotion?.fromTarget ? " per il netto obiettivo" : " inserito"}</p>
+        <p className="text-xs text-white/60">Stima per tutto il soggiorno, basata sulle condizioni che hai inserito. Verifica arrotondamenti e prezzo finale sul portale.</p>
+      </>}
+      {promo.status === "missing-final" && <p className="text-amber-200">Per calcolare il listino serve un totale soggiorno valido o un lordo calcolato da un netto obiettivo.</p>}
+      {promo.status === "invalid" && <p className="text-amber-200">Inserisci uno sconto tra 0 e 99,99% e controlla la quota non scontabile.</p>}
+      {promo.status === "exempt-over-target" && <p className="text-amber-200">La quota non scontabile non può superare il prezzo finale.</p>}
+      {promo.status === "unreachable" && <p className="text-amber-200">Con questo sconto, il listino supera il limite del simulatore di 100.000 €.</p>}
     </div>}
     {(netQuote?.status === "ok" || targetQuote?.status === "ok") && <p className="mt-3 text-xs text-white/60">Calcolo sui parametri standard dell’alloggio. Non include rettifiche contrattuali, imposte, promozioni non già incluse nel prezzo o accrediti bancari.</p>}
   </section>;

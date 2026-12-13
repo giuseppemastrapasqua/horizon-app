@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { estimateGrossForOwnerTarget, parseStayQuoteAmount, simulateStay, type StayQuoteInput } from "./simulate-stay";
+import {
+  estimateGrossForOwnerTarget, estimateListPriceForFinal, parseStayDiscountPercent,
+  parseStayQuoteAmount, simulateStay, type StayQuoteInput,
+} from "./simulate-stay";
 
 const input: StayQuoteInput = {
   gross: 600, nights: 3, guests: 4, maxGuests: 6,
@@ -95,5 +98,40 @@ describe("stay price for an owner target", () => {
     expect(estimateGrossForOwnerTarget({ ...input, targetOwner: 100000 })).toEqual({ status: "unreachable" });
     expect(estimateGrossForOwnerTarget({ ...input, otaPercent: 100, targetOwner: 100 })).toEqual({ status: "unreachable" });
     expect(estimateGrossForOwnerTarget({ ...input, managementPercent: 90, managementVatMode: "EXCLUDED", managementVatPercent: 22, targetOwner: 100 })).toEqual({ status: "unreachable" });
+  });
+});
+
+describe("stay list price with an effective discount", () => {
+  it("parses an effective rate but does not add up separate promotions", () => {
+    expect(parseStayDiscountPercent("27,5 %")).toBe(27.5);
+    expect(parseStayDiscountPercent("0")).toBe(0);
+    expect(parseStayDiscountPercent("99.99")).toBe(99.99);
+    for (const invalid of ["", "100", "20+10", "20%%", "€20", "-5", "19,999"]) {
+      expect(parseStayDiscountPercent(invalid)).toBeNull();
+    }
+  });
+  it("recovers the net-target guest price with the effective discount on the full price", () => {
+    expect(estimateListPriceForFinal({ finalPrice: 1329.19, effectiveDiscountPercent: 20, nonDiscountable: 0 }))
+      .toEqual({ status: "ok", listPrice: 166149, finalPrice: 132919, deduction: 33230 });
+  });
+  it("does not discount the explicitly exempt part of the price", () => {
+    expect(estimateListPriceForFinal({ finalPrice: 1329.19, effectiveDiscountPercent: 20, nonDiscountable: 70 }))
+      .toEqual({ status: "ok", listPrice: 164399, finalPrice: 132919, deduction: 31480 });
+  });
+  it("leaves price unchanged at zero discount or when the whole amount is exempt", () => {
+    expect(estimateListPriceForFinal({ finalPrice: 200, effectiveDiscountPercent: 0, nonDiscountable: 50 }))
+      .toMatchObject({ status: "ok", listPrice: 20000, deduction: 0 });
+    expect(estimateListPriceForFinal({ finalPrice: 200, effectiveDiscountPercent: 20, nonDiscountable: 200 }))
+      .toMatchObject({ status: "ok", listPrice: 20000, deduction: 0 });
+  });
+  it("chooses the lowest cent that still reaches the final price after rounding the deduction", () => {
+    expect(estimateListPriceForFinal({ finalPrice: 0.02, effectiveDiscountPercent: 50, nonDiscountable: 0 }))
+      .toMatchObject({ status: "ok", listPrice: 4, deduction: 2 });
+  });
+  it("rejects unknown rates, inconsistent exempt amounts and targets beyond the limit", () => {
+    expect(estimateListPriceForFinal({ finalPrice: 200, effectiveDiscountPercent: NaN, nonDiscountable: 0 })).toEqual({ status: "invalid" });
+    expect(estimateListPriceForFinal({ finalPrice: 200, effectiveDiscountPercent: 100, nonDiscountable: 0 })).toEqual({ status: "invalid" });
+    expect(estimateListPriceForFinal({ finalPrice: 100, effectiveDiscountPercent: 20, nonDiscountable: 110 })).toEqual({ status: "exempt-over-target" });
+    expect(estimateListPriceForFinal({ finalPrice: 10000, effectiveDiscountPercent: 99, nonDiscountable: 0 })).toEqual({ status: "unreachable" });
   });
 });
