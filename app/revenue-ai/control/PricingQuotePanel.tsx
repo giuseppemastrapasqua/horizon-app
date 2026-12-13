@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { parseStayQuoteAmount, simulateStay, type StayQuoteInput } from "@/lib/revenue/control/simulate-stay";
+import { estimateGrossForOwnerTarget, parseStayQuoteAmount, simulateStay, type StayQuoteInput } from "@/lib/revenue/control/simulate-stay";
 
 type Props = {
   maxGuests: number;
@@ -26,14 +26,18 @@ function wholeNumber(text: string) {
 export function PricingQuotePanel({
   maxGuests, cleaning, managementPercent, managementVatPercent, managementVatMode, channels,
 }: Props) {
-  const [netQuote, setNetQuote] = useState<ReturnType<typeof simulateStay> | null>(null);
+  const [result, setResult] = useState<{
+    quote: ReturnType<typeof simulateStay> | null;
+    target: ReturnType<typeof estimateGrossForOwnerTarget> | null;
+  } | null>(null);
   const fields = [1, 2, 3];
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const selected = channels.find(({channel}) => channel === param(data, "quoteChannel"));
-    setNetQuote(simulateStay({
-      gross: parseStayQuoteAmount(param(data, "quoteGross")) ?? NaN,
+    const grossText = param(data, "quoteGross");
+    const targetText = param(data, "quoteTarget");
+    const pricing = {
       nights: wholeNumber(param(data, "quoteNights")),
       guests: wholeNumber(param(data, "quoteGuests")),
       maxGuests,
@@ -42,20 +46,32 @@ export function PricingQuotePanel({
       managementVatPercent,
       managementVatMode,
       otaPercent: selected?.percent ?? null,
-      comparableBasisConfirmed: param(data, "quoteComparable") === "yes",
-      quotes: fields.map(index => ({
-        listing: param(data, "listing" + index),
-        gross: parseStayQuoteAmount(param(data, "comp" + index)) ?? NaN,
-      })),
-    }));
+    };
+    setResult({
+      quote: grossText || !targetText ? simulateStay({
+        ...pricing,
+        gross: parseStayQuoteAmount(grossText) ?? NaN,
+        comparableBasisConfirmed: param(data, "quoteComparable") === "yes",
+        quotes: fields.map(index => ({
+          listing: param(data, "listing" + index),
+          gross: parseStayQuoteAmount(param(data, "comp" + index)) ?? NaN,
+        })),
+      }) : null,
+      target: targetText ? estimateGrossForOwnerTarget({
+        ...pricing,
+        targetOwner: parseStayQuoteAmount(targetText) ?? NaN,
+      }) : null,
+    });
   }
+  const netQuote = result?.quote;
+  const targetQuote = result?.target;
 
   return <section className="mb-5 rounded-2xl border border-white/10 bg-white/[0.035] p-5">
     <h2 className="text-xl text-[#D8B367]">Simulatore del soggiorno</h2>
-    <p className="mt-2 text-sm text-white/65">Inserisci il totale che vede l’ospite per tutto il soggiorno, comprese le pulizie se addebitate. Il calcolo avviene nel browser ed è una stima prima delle imposte. Non salva né pubblica tariffe.</p>
-    <form method="post" onSubmit={onSubmit} onChange={() => setNetQuote(null)} className="mt-4 space-y-4">
+    <p className="mt-2 text-sm text-white/65">Parti dal prezzo totale pagato dall’ospite oppure dal netto che vuoi lasciare al proprietario prima delle imposte. Il calcolo avviene nel browser e non salva né pubblica tariffe.</p>
+    <form method="post" onSubmit={onSubmit} onChange={() => setResult(null)} className="mt-4 space-y-4">
       <div className="grid gap-3 md:grid-cols-4">
-        <label className={label}>Totale soggiorno €<input className={field} name="quoteGross" inputMode="decimal" placeholder="es. 1.200,50" required/></label>
+        <label className={label}>Totale soggiorno €<input className={field} name="quoteGross" inputMode="decimal" placeholder="es. 1.200,50" aria-describedby="quote-amount-basis"/></label>
         <label className={label}>Notti<input className={field} name="quoteNights" type="number" min={1} max={90} defaultValue={2} required/></label>
         <label className={label}>Ospiti<input className={field} name="quoteGuests" type="number" min={1} max={maxGuests} defaultValue={Math.min(2, maxGuests)} required/></label>
         <label className={label}>Canale<select className={field} name="quoteChannel" defaultValue={channels[0]?.channel ?? ""}>
@@ -63,6 +79,12 @@ export function PricingQuotePanel({
           {channels.map(({channel, percent}) => <option key={channel} value={channel}>{channel} ({percent}%)</option>)}
         </select></label>
       </div>
+      <p className="text-xs text-white/60" id="quote-amount-basis">Usa il prezzo finale pagato dall’ospite dopo gli sconti, comprese le pulizie se addebitate.</p>
+      <details>
+        <summary className="cursor-pointer text-[#D8B367]">Calcola il lordo da un netto obiettivo</summary>
+        <label className={`${label} mt-3 max-w-xs`}>Netto obiettivo del soggiorno €<input className={field} name="quoteTarget" inputMode="decimal" placeholder="es. 800,00" /></label>
+        <p className="mt-2 text-xs text-white/60">Importo per l’intero soggiorno, prima delle imposte. Puoi lasciare vuoto il totale soggiorno.</p>
+      </details>
       <details>
         <summary className="cursor-pointer text-[#D8B367]">Confronta tre offerte del mercato</summary>
         <p className="mt-2 text-sm text-white/65">Usa tre alloggi distinti e simili. Le offerte devono avere le stesse date, lo stesso numero di ospiti e condizioni confrontabili, incluse pulizie e cancellazione.</p>
@@ -76,7 +98,7 @@ export function PricingQuotePanel({
       </details>
       <button type="submit" className="rounded-xl border border-white/20 px-5 py-2">Simula</button>
     </form>
-    {netQuote?.status === "invalid" && <p role="status" className="mt-4 text-amber-200">Controlla importo, durata e numero di ospiti.</p>}
+    {netQuote?.status === "invalid" && <p role="status" className="mt-4 text-amber-200">Controlla il totale del soggiorno, la durata e il numero di ospiti.</p>}
     {netQuote?.status === "ok" && <div role="status" className="mt-4 space-y-2 text-sm">
       {netQuote.net ? <>
         <p>Netto stimato proprietario prima delle imposte <strong className="text-[#D8B367]">{euro(netQuote.net.owner)}</strong> · {euro(netQuote.net.perNight)} a notte</p>
@@ -84,7 +106,17 @@ export function PricingQuotePanel({
       </> : <p className="text-amber-200">Netto non calcolabile. Manca almeno un costo o una commissione valida nelle impostazioni.</p>}
       {netQuote.market ? <p>Mediana di {netQuote.market.count} offerte confrontabili {euro(netQuote.market.median)} · scarto del tuo lordo {euro(netQuote.market.difference)}</p>
         : <p>Mercato non confrontato. Servono tre offerte distinte a condizioni verificate.</p>}
-      <p className="text-xs text-white/60">Calcolo sui parametri standard dell’alloggio. Non include rettifiche contrattuali, imposte, sconti non già inclusi nel prezzo o accrediti bancari.</p>
     </div>}
+    {targetQuote && <div role="status" className="mt-4 space-y-2 text-sm">
+      {targetQuote.status === "ok" && <>
+        <p>Lordo da proporre all’ospite <strong className="text-[#D8B367]">{euro(targetQuote.gross)}</strong> · media {euro(targetQuote.averagePerNight)} a notte</p>
+        <p>Netto stimato {euro(targetQuote.owner)} · obiettivo {euro(targetQuote.target)} prima delle imposte</p>
+        <p className="text-xs text-white/60">È il prezzo finale dopo gli sconti, non il prezzo di listino da caricare nel portale.{targetQuote.prudent ? " Include un margine per l’arrotondamento dell’IVA aggiunta." : ""}</p>
+      </>}
+      {targetQuote.status === "invalid" && <p className="text-amber-200">Controlla il netto obiettivo, la durata e il numero di ospiti.</p>}
+      {targetQuote.status === "missing-fees" && <p className="text-amber-200">Lordo non calcolabile. Manca almeno un costo o una commissione valida nelle impostazioni.</p>}
+      {targetQuote.status === "unreachable" && <p className="text-amber-200">Non è stato trovato un lordo entro il limite del simulatore di 100.000 € che raggiunga questo obiettivo con i costi impostati.</p>}
+    </div>}
+    {(netQuote?.status === "ok" || targetQuote?.status === "ok") && <p className="mt-3 text-xs text-white/60">Calcolo sui parametri standard dell’alloggio. Non include rettifiche contrattuali, imposte, promozioni non già incluse nel prezzo o accrediti bancari.</p>}
   </section>;
 }

@@ -6,6 +6,43 @@ export type StayQuoteInput = {
   managementVatPercent: number | null;
   comparableBasisConfirmed?: boolean; quotes?: StayQuote[];
 };
+type StayPricingInput = Omit<StayQuoteInput, "gross" | "quotes" | "comparableBasisConfirmed">;
+export type StayTargetInput = StayPricingInput & { targetOwner: number };
+
+const MAX_GROSS_EUR = 100_000;
+const validAmount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_GROSS_EUR;
+const validRate = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
+
+function validStay({ nights, guests, maxGuests }: StayPricingInput) {
+  return Number.isInteger(nights) && nights >= 1 && nights <= 90 &&
+    Number.isInteger(guests) && guests >= 1 && Number.isInteger(maxGuests) && guests <= maxGuests;
+}
+
+function readFees(input: StayPricingInput) {
+  const { cleaning, otaPercent, managementPercent, managementVatMode, managementVatPercent } = input;
+  if (!validAmount(cleaning) || !validRate(otaPercent) || !validRate(managementPercent)) return null;
+  if (managementVatMode !== "NONE" && managementVatMode !== "INCLUDED" && managementVatMode !== "EXCLUDED") return null;
+  if (managementVatMode !== "NONE" && !validRate(managementVatPercent)) return null;
+  return {
+    cleaning: cents(cleaning), otaPercent, managementPercent,
+    extraVatPercent: managementVatMode === "EXCLUDED" ? (managementVatPercent ?? 0) : 0,
+  };
+}
+
+type Fees = NonNullable<ReturnType<typeof readFees>>;
+function baseAfterCosts(gross: number, fees: Fees) {
+  const ota = Math.round(gross * fees.otaPercent / 100);
+  return { ota, base: gross - ota - fees.cleaning };
+}
+
+function ownerBreakdown(gross: number, nights: number, fees: Fees) {
+  const { ota, base } = baseAfterCosts(gross, fees);
+  const nominal = Math.round(Math.max(0, base) * fees.managementPercent / 100);
+  const management = nominal + Math.round(nominal * fees.extraVatPercent / 100);
+  const owner = base - management;
+  return { ota, cleaning: fees.cleaning, management, owner, perNight: Math.round(owner / nights) };
+}
 
 export function parseStayQuoteAmount(raw: string): number | null {
   const trimmed = raw.trim();
@@ -22,28 +59,10 @@ export function parseStayQuoteAmount(raw: string): number | null {
 }
 
 export function simulateStay(input: StayQuoteInput) {
-  const validAmount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100000;
-  const validRate = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
-  const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
-  if (!Number.isInteger(input.nights) || input.nights < 1 || input.nights > 90 ||
-      !Number.isInteger(input.guests) || input.guests < 1 ||
-      !Number.isInteger(input.maxGuests) || input.guests > input.maxGuests ||
-      !validAmount(input.gross) || input.gross <= 0) return { status: "invalid" } as const;
+  if (!validStay(input) || !validAmount(input.gross) || cents(input.gross) <= 0) return { status: "invalid" } as const;
   const gross = cents(input.gross);
-  const feesKnown = validAmount(input.cleaning) && validRate(input.otaPercent) &&
-    validRate(input.managementPercent) && input.managementVatMode !== null && ["INCLUDED", "EXCLUDED", "NONE"].includes(input.managementVatMode) &&
-    (input.managementVatMode === "NONE" || validRate(input.managementVatPercent));
-  let net: null | { ota: number; cleaning: number; management: number; owner: number; perNight: number } = null;
-  if (feesKnown && input.otaPercent !== null && input.cleaning !== null && input.managementPercent !== null) {
-    const ota = Math.round(gross * input.otaPercent / 100);
-    const cleaning = cents(input.cleaning);
-    const nominal = Math.round(Math.max(0, gross - ota - cleaning) * input.managementPercent / 100);
-    const management = input.managementVatMode === "EXCLUDED"
-      ? nominal + Math.round(nominal * (input.managementVatPercent ?? 0) / 100)
-      : nominal;
-    const owner = gross - ota - cleaning - management;
-    net = { ota, cleaning, management, owner, perNight: Math.round(owner / input.nights) };
-  }
+  const fees = readFees(input);
+  const net = fees ? ownerBreakdown(gross, input.nights, fees) : null;
   const quotes = input.quotes ?? [];
   const comparable = input.comparableBasisConfirmed === true && quotes.length >= 3 && quotes.length <= 7 &&
     quotes.every(q => q && validAmount(q.gross) && q.gross > 0 && typeof q.listing === "string" && q.listing.trim() !== "") &&
@@ -56,4 +75,39 @@ export function simulateStay(input: StayQuoteInput) {
     market = { count: sorted.length, median, difference: gross - median };
   }
   return { status: "ok", net, market } as const;
+}
+
+export function estimateGrossForOwnerTarget(input: StayTargetInput) {
+  if (!validStay(input) || !validAmount(input.targetOwner) || cents(input.targetOwner) <= 0) return { status: "invalid" } as const;
+  const fees = readFees(input);
+  if (!fees) return { status: "missing-fees" } as const;
+  const target = cents(input.targetOwner);
+  const effectiveRate = fees.managementPercent * (100 + fees.extraVatPercent) / 10_000;
+  if (fees.otaPercent === 100 || effectiveRate >= 1) return { status: "unreachable" } as const;
+
+  const prudent = fees.extraVatPercent > 0 && fees.managementPercent > 0;
+  const ownerForSearch = (gross: number) => {
+    if (!prudent) return ownerBreakdown(gross, input.nights, fees).owner;
+    // Rounding management and its additional VAT separately can reduce the net by a cent
+    // when the gross rises. Use a monotone lower bound on that net for the search.
+    const { base } = baseAfterCosts(gross, fees);
+    if (base <= 0) return base;
+    const upperManagement = Math.ceil(base * effectiveRate) + 1;
+    return base - upperManagement;
+  };
+
+  let low = 1;
+  let high = cents(MAX_GROSS_EUR);
+  if (ownerForSearch(high) < target) return { status: "unreachable" } as const;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (ownerForSearch(mid) >= target) high = mid;
+    else low = mid + 1;
+  }
+  const net = ownerBreakdown(low, input.nights, fees);
+  if (net.owner < target) return { status: "unreachable" } as const;
+  return {
+    status: "ok", target, gross: low, averagePerNight: Math.round(low / input.nights),
+    owner: net.owner, prudent,
+  } as const;
 }
