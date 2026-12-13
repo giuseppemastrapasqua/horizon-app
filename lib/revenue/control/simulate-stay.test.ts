@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { simulateStay, type StayQuoteInput } from "./simulate-stay";
+import { parseStayQuoteAmount, simulateStay, type StayQuoteInput } from "./simulate-stay";
 
 const input: StayQuoteInput = {
   gross: 600, nights: 3, guests: 4, maxGuests: 6,
@@ -8,6 +8,26 @@ const input: StayQuoteInput = {
   comparableBasisConfirmed: true,
   quotes: [{ listing: "A", gross: 620 }, { listing: "B", gross: 645 }, { listing: "C", gross: 700 }],
 };
+
+describe("stay quote amount input", () => {
+  it.each([
+    ["1.250,50 €", 1250.5],
+    ["€\u00a01.250,50", 1250.5],
+    ["1.250", 1250],
+    ["1250.50", 1250.5],
+    ["1250,50", 1250.5],
+    ["0", 0],
+  ])(
+    "accepts %s without changing its value", (raw, expected) => {
+      expect(parseStayQuoteAmount(raw)).toBe(expected);
+    },
+  );
+  it.each(["", "€", "1,250.50", "1.25,50", "1,250", "€12 €", "-12", "1e3", "12 euro", "12,3456"])(
+    "rejects malformed or ambiguous input %s", (raw) => {
+      expect(parseStayQuoteAmount(raw)).toBeNull();
+    },
+  );
+});
 
 describe("stay quote simulation", () => {
   it("uses the complete stay gross and deducts cleaning once", () => {

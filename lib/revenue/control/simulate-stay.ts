@@ -7,6 +7,20 @@ export type StayQuoteInput = {
   comparableBasisConfirmed?: boolean; quotes?: StayQuote[];
 };
 
+export function parseStayQuoteAmount(raw: string): number | null {
+  const trimmed = raw.trim();
+  const value = trimmed.startsWith("€") ? trimmed.slice(1).trim()
+    : trimmed.endsWith("€") ? trimmed.slice(0, -1).trim() : trimmed;
+
+  if (/^\d{1,6}(?:[.,]\d{1,2})?$/.test(value)) {
+    return Number(value.replace(",", "."));
+  }
+  if (/^\d{1,3}\.\d{3}(?:,\d{1,2})?$/.test(value)) {
+    return Number(value.replace(".", "").replace(",", "."));
+  }
+  return null;
+}
+
 export function simulateStay(input: StayQuoteInput) {
   const validAmount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100000;
   const validRate = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
