@@ -1,6 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  assessMarketFreshness, DEFAULT_MARKET_AGE_HOURS, MARKET_AGE_HOURS, marketAgeHours,
+  parseMarketLocalInput, toMarketLocalInput,
+} from "@/lib/revenue/control/market-freshness";
 import {
   estimateGrossForOwnerTarget, estimateListPriceForFinal, estimateNightlyBase, parseStayDiscountPercent,
   parseStayQuoteAmount, simulateStay, type StayQuoteInput,
@@ -18,6 +22,9 @@ type Props = {
 };
 
 const euro = (value: number) => new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" }).format(value / 100);
+const marketTime = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+});
 const field = "w-full rounded-xl border border-white/20 bg-[#152330] p-2.5";
 const label = "block space-y-1 text-sm";
 function param(data: FormData, key: string, limit = 80) {
@@ -26,6 +33,10 @@ function param(data: FormData, key: string, limit = 80) {
 }
 function wholeNumber(text: string) {
   return /^\d{1,6}$/.test(text) ? Number(text) : NaN;
+}
+
+function marketAge(minutes: number) {
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 export function PricingQuotePanel({
@@ -39,7 +50,10 @@ export function PricingQuotePanel({
       estimate: ReturnType<typeof estimateListPriceForFinal> | { status: "missing-final" };
     } | null;
     nightly: ReturnType<typeof estimateNightlyBase> | { status: "missing-list" } | null;
+    marketTiming: { observedAt: number | null; checkedAt: number; maxAgeHours: ReturnType<typeof marketAgeHours> };
   } | null>(null);
+  const [now, setNow] = useState<number | null>(null);
+  const marketTimeInput = useRef<HTMLInputElement>(null);
   const fields = [1, 2, 3];
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,12 +108,40 @@ export function PricingQuotePanel({
         separateStayCharge: chargeText ? (parseStayQuoteAmount(chargeText) ?? NaN) : 0,
       })
     ) : null;
-    setResult({ quote, target, promotion, nightly });
+    const marketTiming = {
+      observedAt: parseMarketLocalInput(param(data, "quoteMarketObservedAt")),
+      checkedAt: Date.now(),
+      maxAgeHours: marketAgeHours(param(data, "quoteMarketAge")),
+    };
+    setNow(marketTiming.checkedAt);
+    setResult({ quote, target, promotion, nightly, marketTiming });
   }
   const netQuote = result?.quote;
   const targetQuote = result?.target;
   const promo = result?.promotion?.estimate;
   const nightly = result?.nightly;
+  const market = netQuote?.status === "ok" ? netQuote.market : null;
+  const timing = result?.marketTiming;
+  const watchMarket = Boolean(market && timing && timing.observedAt !== null &&
+    Number.isFinite(timing.observedAt) && timing.observedAt <= timing.checkedAt);
+  useEffect(() => {
+    if (!watchMarket || !timing || timing.observedAt === null) return;
+    const updateTime = () => setNow(Date.now());
+    const ticker = window.setInterval(updateTime, 60_000);
+    const expiry = timing.observedAt + timing.maxAgeHours * 3_600_000;
+    const delay = expiry - Date.now();
+    const expiryTimer = delay > 0 && delay <= 28_800_000 ? window.setTimeout(updateTime, delay) : undefined;
+    window.addEventListener("focus", updateTime);
+    document.addEventListener("visibilitychange", updateTime);
+    return () => {
+      window.clearInterval(ticker);
+      window.clearTimeout(expiryTimer);
+      window.removeEventListener("focus", updateTime);
+      document.removeEventListener("visibilitychange", updateTime);
+    };
+  }, [watchMarket, timing]);
+  const freshness = market && timing
+    ? assessMarketFreshness(timing.observedAt, watchMarket ? (now ?? timing.checkedAt) : timing.checkedAt, timing.maxAgeHours) : null;
 
   return <section className="mb-5 rounded-2xl border border-white/10 bg-white/[0.035] p-5">
     <h2 className="text-xl text-[#D8B367]">Simulatore del soggiorno</h2>
@@ -140,13 +182,24 @@ export function PricingQuotePanel({
       </details>
       <details>
         <summary className="cursor-pointer text-[#D8B367]">Confronta tre offerte del mercato</summary>
-        <p className="mt-2 text-sm text-white/65">Usa tre alloggi distinti e simili. Le offerte devono avere le stesse date, lo stesso numero di ospiti e condizioni confrontabili, incluse pulizie e cancellazione.</p>
+        <p className="mt-2 text-sm text-white/65">Usa tre alloggi distinti e simili, rilevati nella stessa sessione. Confronta le stesse date, lo stesso numero di ospiti e condizioni equivalenti, incluse pulizie e cancellazione.</p>
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           {fields.map(index => <fieldset className="space-y-2" key={index}><legend className="font-semibold">Offerta {index}</legend>
             <label className={label}>Nome o ID<input className={field} name={"listing" + index} maxLength={80}/></label>
             <label className={label}>Totale soggiorno €<input className={field} name={"comp" + index} inputMode="decimal"/></label>
           </fieldset>)}
         </div>
+        <div className="mt-3 grid items-end gap-3 md:grid-cols-[1fr_auto_1fr]">
+          <label className={label}>Data e ora della rilevazione<input ref={marketTimeInput} className={field} name="quoteMarketObservedAt" type="datetime-local"/></label>
+          <button type="button" className="rounded-xl border border-white/20 px-3 py-2.5 text-sm" onClick={() => {
+            if (marketTimeInput.current) marketTimeInput.current.value = toMarketLocalInput(new Date());
+            setResult(null);
+          }}>Rilevate adesso</button>
+          <label className={label}>Passa a storico dopo<select className={field} name="quoteMarketAge" defaultValue={DEFAULT_MARKET_AGE_HOURS}>
+            {MARKET_AGE_HOURS.map((hours) => <option key={hours} value={hours}>{hours === 1 ? "1 ora" : `${hours} ore`}</option>)}
+          </select></label>
+        </div>
+        <p className="mt-2 text-xs text-white/60">L’orario è quello del dispositivo. Usa «Rilevate adesso» solo se hai appena ricontrollato tutte e tre le offerte. Horizon non rilegge i prezzi dei portali.</p>
         <label className="mt-3 flex items-center gap-2 text-sm"><input name="quoteComparable" type="checkbox" value="yes"/>Ho verificato che le condizioni sono confrontabili</label>
       </details>
       <button type="submit" className="rounded-xl border border-white/20 px-5 py-2">Simula</button>
@@ -157,8 +210,18 @@ export function PricingQuotePanel({
         <p>Netto stimato proprietario prima delle imposte <strong className="text-[#D8B367]">{euro(netQuote.net.owner)}</strong> · {euro(netQuote.net.perNight)} a notte</p>
         <p>OTA {euro(netQuote.net.ota)} · Pulizie {euro(netQuote.net.cleaning)} una sola volta · Gestione {euro(netQuote.net.management)}</p>
       </> : <p className="text-amber-200">Netto non calcolabile. Manca almeno un costo o una commissione valida nelle impostazioni.</p>}
-      {netQuote.market ? <p>Mediana di {netQuote.market.count} offerte confrontabili {euro(netQuote.market.median)} · scarto del tuo lordo {euro(netQuote.market.difference)}</p>
-        : <p>Mercato non confrontato. Servono tre offerte distinte a condizioni verificate.</p>}
+      {!market && <p>Mercato non confrontato. Servono tre offerte distinte a condizioni verificate.</p>}
+      {market && freshness?.status === "fresh" && <>
+        <p>Mediana di {market.count} offerte confrontabili {euro(market.median)} · scarto del tuo lordo {euro(market.difference)}</p>
+        <p className="text-xs text-white/60">Rilevazione manuale del {marketTime.format(freshness.observedAt)} · {marketAge(freshness.ageMinutes)} fa. Ricontrolla i prezzi prima di cambiare tariffa.</p>
+      </>}
+      {market && freshness?.status === "historic" && <>
+        <p className="text-amber-200">Confronto storico · mediana rilevata {euro(market.median)}. Ricontrolla le offerte prima di usarle per decidere una tariffa.</p>
+        <p className="text-xs text-white/60">Rilevazione manuale del {marketTime.format(freshness.observedAt)} · {marketAge(freshness.ageMinutes)} fa. Soglia scelta {freshness.maxAgeHours} h.</p>
+      </>}
+      {freshness?.status === "missing" && <p className="text-amber-200">Inserisci data e ora in cui hai rilevato le tre offerte per mostrare il confronto.</p>}
+      {freshness?.status === "invalid" && <p className="text-amber-200">Controlla la data e l’ora della rilevazione.</p>}
+      {freshness?.status === "future" && <p className="text-amber-200">L’ora della rilevazione non può essere futura.</p>}
     </div>}
     {targetQuote && <div role="status" className="mt-4 space-y-2 text-sm">
       {targetQuote.status === "ok" && <>
