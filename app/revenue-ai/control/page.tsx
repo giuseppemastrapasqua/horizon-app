@@ -55,7 +55,7 @@ export default async function RevenueControlPage({ searchParams }: { searchParam
       <ul className="mt-4 flex flex-wrap gap-4">{property.channelCommissions.map(c=><li key={c.channel}>{c.channel}: {Number(c.commissionPercent)}%</li>)}</ul>
       <p className="mt-3 text-sm text-white/60">Parametri attualmente salvati, da validare prima del pricing. Le commissioni non definiscono da sole il prezzo minimo: mancano obiettivo netto, costi aggiuntivi e promozioni effettive dei portali. Nessun contratto viene modificato da questa pagina.</p>
     </section>
-    <PricingQuotePanel key={property.id} maxGuests={property.maxGuests} cleaning={Number(property.cleaningCost)} managementPercent={Number(property.propertyManagementCommissionPercent)} managementVatPercent={Number(property.propertyManagementCommissionVatPercent)} managementVatMode={property.propertyManagementCommissionVatMode} channels={property.channelCommissions.map(c => ({channel: c.channel, percent: Number(c.commissionPercent)}))} />
+    <PricingQuotePanel key={property.id} maxGuests={property.maxGuests} baseGuests={property.baseGuests} extraGuestFee={Number(property.extraGuestFee)} cleaning={Number(property.cleaningCost)} managementPercent={Number(property.propertyManagementCommissionPercent)} managementVatPercent={Number(property.propertyManagementCommissionVatPercent)} managementVatMode={property.propertyManagementCommissionVatMode} channels={property.channelCommissions.map(c => ({channel: c.channel, percent: Number(c.commissionPercent)}))} />
     <p className="text-sm text-white/65">Nessun aggiornamento automatico delle tariffe. Il confronto manuale nel simulatore non certifica la copertura del mercato.</p>
   </AppShell></>;
 }

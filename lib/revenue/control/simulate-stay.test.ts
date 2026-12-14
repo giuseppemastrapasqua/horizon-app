@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  estimateGrossForOwnerTarget, estimateListPriceForFinal, parseStayDiscountPercent,
+  estimateGrossForOwnerTarget, estimateListPriceForFinal, estimateNightlyBase, parseStayDiscountPercent,
   parseStayQuoteAmount, simulateStay, type StayQuoteInput,
 } from "./simulate-stay";
 
@@ -133,5 +133,38 @@ describe("stay list price with an effective discount", () => {
     expect(estimateListPriceForFinal({ finalPrice: 200, effectiveDiscountPercent: 100, nonDiscountable: 0 })).toEqual({ status: "invalid" });
     expect(estimateListPriceForFinal({ finalPrice: 100, effectiveDiscountPercent: 20, nonDiscountable: 110 })).toEqual({ status: "exempt-over-target" });
     expect(estimateListPriceForFinal({ finalPrice: 10000, effectiveDiscountPercent: 99, nonDiscountable: 0 })).toEqual({ status: "unreachable" });
+  });
+});
+
+describe("uniform nightly base before promotions", () => {
+  const stay = { listPrice: 1643.99, nights: 4, guests: 8, maxGuests: 8,
+    baseGuests: 4, extraGuestPerNight: 20, separateStayCharge: 70 };
+
+  it("takes out each extra guest per night and the separate fixed charge once", () => {
+    expect(estimateNightlyBase(stay)).toEqual({
+      status: "ok", baseGuests: 4, extraGuestCount: 4, nightly: 31350, extraGuestsTotal: 32000,
+      separateCharge: 7000, reconstructedList: 164400, roundingDifference: 1,
+    });
+  });
+  it("keeps included cleaning inside the room price and does not add extras at base occupancy", () => {
+    expect(estimateNightlyBase({ ...stay, guests: 4, listPrice: 800, separateStayCharge: 0 }))
+      .toMatchObject({ status: "ok", nightly: 20000, extraGuestsTotal: 0, separateCharge: 0, roundingDifference: 0 });
+  });
+  it("supports an explicit zero supplement and distinguishes it from a missing amount", () => {
+    expect(estimateNightlyBase({ ...stay, extraGuestPerNight: 0 })).toMatchObject({ status: "ok", extraGuestsTotal: 0 });
+    expect(estimateNightlyBase({ ...stay, extraGuestPerNight: NaN })).toEqual({ status: "invalid" });
+  });
+  it("does not infer a below-base discount or allow invalid occupancy", () => {
+    expect(estimateNightlyBase({ ...stay, guests: 2 })).toEqual({ status: "below-base-occupancy" });
+    expect(estimateNightlyBase({ ...stay, guests: 9 })).toEqual({ status: "invalid" });
+    expect(estimateNightlyBase({ ...stay, baseGuests: 9 })).toEqual({ status: "invalid" });
+  });
+  it("does not return a zero or negative base when other charges use up the list", () => {
+    expect(estimateNightlyBase({ ...stay, listPrice: 390 })).toEqual({ status: "no-base-amount" });
+    expect(estimateNightlyBase({ ...stay, listPrice: 389.99 })).toEqual({ status: "no-base-amount" });
+  });
+  it("does not reconstruct a list above the simulator limit", () => {
+    expect(estimateNightlyBase({ ...stay, listPrice: 100000, guests: 4, separateStayCharge: 0, nights: 3 }))
+      .toEqual({ status: "unreachable" });
   });
 });

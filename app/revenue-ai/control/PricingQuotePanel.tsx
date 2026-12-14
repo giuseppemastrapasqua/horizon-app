@@ -2,12 +2,14 @@
 
 import { useState, type FormEvent } from "react";
 import {
-  estimateGrossForOwnerTarget, estimateListPriceForFinal, parseStayDiscountPercent,
+  estimateGrossForOwnerTarget, estimateListPriceForFinal, estimateNightlyBase, parseStayDiscountPercent,
   parseStayQuoteAmount, simulateStay, type StayQuoteInput,
 } from "@/lib/revenue/control/simulate-stay";
 
 type Props = {
   maxGuests: number;
+  baseGuests: number;
+  extraGuestFee: number;
   cleaning: number;
   managementPercent: number;
   managementVatPercent: number;
@@ -27,7 +29,7 @@ function wholeNumber(text: string) {
 }
 
 export function PricingQuotePanel({
-  maxGuests, cleaning, managementPercent, managementVatPercent, managementVatMode, channels,
+  maxGuests, baseGuests, extraGuestFee, cleaning, managementPercent, managementVatPercent, managementVatMode, channels,
 }: Props) {
   const [result, setResult] = useState<{
     quote: ReturnType<typeof simulateStay> | null;
@@ -36,6 +38,7 @@ export function PricingQuotePanel({
       fromTarget: boolean;
       estimate: ReturnType<typeof estimateListPriceForFinal> | { status: "missing-final" };
     } | null;
+    nightly: ReturnType<typeof estimateNightlyBase> | { status: "missing-list" } | null;
   } | null>(null);
   const fields = [1, 2, 3];
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -79,11 +82,24 @@ export function PricingQuotePanel({
         nonDiscountable: exemptText ? (parseStayQuoteAmount(exemptText) ?? NaN) : 0,
       }),
     } : null;
-    setResult({ quote, target, promotion });
+    const listPrice = promotion
+      ? (promotion.estimate.status === "ok" ? promotion.estimate.listPrice / 100 : null)
+      : finalPrice;
+    const chargeText = param(data, "quoteSeparateCharge");
+    const nightly = param(data, "quoteNightly") === "yes" ? (
+      listPrice === null ? { status: "missing-list" } as const : estimateNightlyBase({
+        listPrice, nights: pricing.nights, guests: pricing.guests, maxGuests,
+        baseGuests: wholeNumber(param(data, "quoteBaseGuests")),
+        extraGuestPerNight: parseStayQuoteAmount(param(data, "quoteExtraGuestFee")) ?? NaN,
+        separateStayCharge: chargeText ? (parseStayQuoteAmount(chargeText) ?? NaN) : 0,
+      })
+    ) : null;
+    setResult({ quote, target, promotion, nightly });
   }
   const netQuote = result?.quote;
   const targetQuote = result?.target;
   const promo = result?.promotion?.estimate;
+  const nightly = result?.nightly;
 
   return <section className="mb-5 rounded-2xl border border-white/10 bg-white/[0.035] p-5">
     <h2 className="text-xl text-[#D8B367]">Simulatore del soggiorno</h2>
@@ -111,6 +127,16 @@ export function PricingQuotePanel({
           <label className={label}>Quota non scontabile €<input className={field} name="quoteExempt" inputMode="decimal" placeholder="es. 70,00" /></label>
         </div>
         <p className="mt-2 text-xs text-white/60">Inserisci lo sconto complessivo effettivo, senza sommare le singole promozioni. Lascia vuota la quota se lo sconto si applica al totale. Se indichi anche un netto obiettivo valido, il listino parte dal lordo calcolato per quell’obiettivo.</p>
+      </details>
+      <details>
+        <summary className="cursor-pointer text-[#D8B367]">Ricava la tariffa base a notte</summary>
+        <label className="mt-3 flex items-center gap-2 text-sm"><input name="quoteNightly" type="checkbox" value="yes"/>Separa tariffa base, extra ospiti e costi fissi</label>
+        <div className="mt-3 grid gap-3 md:grid-cols-3">
+          <label className={label}>Ospiti inclusi nella base<input className={field} name="quoteBaseGuests" inputMode="numeric" defaultValue={baseGuests}/></label>
+          <label className={label}>Extra per ospite a notte €<input className={field} name="quoteExtraGuestFee" inputMode="decimal" defaultValue={extraGuestFee}/></label>
+          <label className={label}>Costi fissi addebitati a parte €<input className={field} name="quoteSeparateCharge" inputMode="decimal" placeholder="es. 70,00" /></label>
+        </div>
+        <p className="mt-2 text-xs text-white/60">Verifica che ospiti base e supplementi coincidano con il piano tariffario del portale. Nei costi fissi inserisci solo importi già compresi nel totale del soggiorno ma addebitati a parte, una volta sola. Lascia vuoto se le pulizie sono incluse nella tariffa a notte.</p>
       </details>
       <details>
         <summary className="cursor-pointer text-[#D8B367]">Confronta tre offerte del mercato</summary>
@@ -154,6 +180,19 @@ export function PricingQuotePanel({
       {promo.status === "invalid" && <p className="text-amber-200">Inserisci uno sconto tra 0 e 99,99% e controlla la quota non scontabile.</p>}
       {promo.status === "exempt-over-target" && <p className="text-amber-200">La quota non scontabile non può superare il prezzo finale.</p>}
       {promo.status === "unreachable" && <p className="text-amber-200">Con questo sconto, il listino supera il limite del simulatore di 100.000 €.</p>}
+    </div>}
+    {nightly && <div role="status" className="mt-4 space-y-2 text-sm">
+      {nightly.status === "ok" && <>
+        <p>Tariffa base prima degli sconti <strong className="text-[#D8B367]">{euro(nightly.nightly)} a notte</strong> per {nightly.baseGuests} ospiti</p>
+        <p>Supplementi per {nightly.extraGuestCount} ospiti extra {euro(nightly.extraGuestsTotal)} · costi fissi separati {euro(nightly.separateCharge)} · totale ricostruito {euro(nightly.reconstructedList)}</p>
+        {nightly.roundingDifference > 0 && <p className="text-xs text-white/60">La tariffa uniforme è arrotondata per eccesso. Il totale sale di {euro(nightly.roundingDifference)}.</p>}
+        {!promo && <p className="text-xs text-white/60">Nessuno sconto inserito. Il prezzo finale è trattato come listino.</p>}
+      </>}
+      {nightly.status === "missing-list" && <p className="text-amber-200">Per calcolare la tariffa base, controlla il totale del soggiorno, il netto obiettivo o lo sconto inserito.</p>}
+      {nightly.status === "invalid" && <p className="text-amber-200">Controlla ospiti inclusi, supplemento e costi fissi. Se non c’è un supplemento, indica 0.</p>}
+      {nightly.status === "below-base-occupancy" && <p className="text-amber-200">Gli ospiti del soggiorno sono meno di quelli inclusi nella base. Usa il piano per quell’occupazione.</p>}
+      {nightly.status === "no-base-amount" && <p className="text-amber-200">Supplementi e costi fissi assorbono tutto il listino. Non resta una tariffa base positiva.</p>}
+      {nightly.status === "unreachable" && <p className="text-amber-200">Con l’arrotondamento a notte, il totale supera il limite del simulatore.</p>}
     </div>}
     {(netQuote?.status === "ok" || targetQuote?.status === "ok") && <p className="mt-3 text-xs text-white/60">Calcolo sui parametri standard dell’alloggio. Non include rettifiche contrattuali, imposte, promozioni non già incluse nel prezzo o accrediti bancari.</p>}
   </section>;

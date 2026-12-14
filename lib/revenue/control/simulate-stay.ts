@@ -8,13 +8,14 @@ export type StayQuoteInput = {
 };
 type StayPricingInput = Omit<StayQuoteInput, "gross" | "quotes" | "comparableBasisConfirmed">;
 export type StayTargetInput = StayPricingInput & { targetOwner: number };
+type StayOccupancy = Pick<StayPricingInput, "nights" | "guests" | "maxGuests">;
 
 const MAX_GROSS_EUR = 100_000;
 const validAmount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_GROSS_EUR;
 const validRate = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
 
-function validStay({ nights, guests, maxGuests }: StayPricingInput) {
+function validStay({ nights, guests, maxGuests }: StayOccupancy) {
   return Number.isInteger(nights) && nights >= 1 && nights <= 90 &&
     Number.isInteger(guests) && guests >= 1 && Number.isInteger(maxGuests) && guests <= maxGuests;
 }
@@ -144,4 +145,33 @@ export function estimateListPriceForFinal({ finalPrice, effectiveDiscountPercent
     else low = mid + 1;
   }
   return { status: "ok", listPrice: low, finalPrice: target, deduction: low - target } as const;
+}
+
+export function estimateNightlyBase(input: StayOccupancy & {
+  listPrice: number;
+  baseGuests: number;
+  extraGuestPerNight: number;
+  separateStayCharge: number;
+}) {
+  const { listPrice, nights, guests, baseGuests, maxGuests, extraGuestPerNight, separateStayCharge } = input;
+  if (!validStay(input) || !Number.isInteger(baseGuests) || baseGuests < 1 || baseGuests > maxGuests ||
+    !validAmount(listPrice) || cents(listPrice) <= 0 || !validAmount(extraGuestPerNight) ||
+    !validAmount(separateStayCharge)) return { status: "invalid" } as const;
+  if (guests < baseGuests) return { status: "below-base-occupancy" } as const;
+
+  const desiredList = cents(listPrice);
+  const extraGuestCount = guests - baseGuests;
+  const extraGuestsTotal = extraGuestCount * cents(extraGuestPerNight) * nights;
+  const separateCharge = cents(separateStayCharge);
+  const baseStay = desiredList - extraGuestsTotal - separateCharge;
+  if (baseStay <= 0) return { status: "no-base-amount" } as const;
+
+  // Use one uniform nightly price, rounding up so the reconstructed list total does not undershoot.
+  const nightly = Math.ceil(baseStay / nights);
+  const reconstructedList = nightly * nights + extraGuestsTotal + separateCharge;
+  if (reconstructedList > cents(MAX_GROSS_EUR)) return { status: "unreachable" } as const;
+  return {
+    status: "ok", baseGuests, extraGuestCount, nightly, extraGuestsTotal, separateCharge,
+    reconstructedList, roundingDifference: reconstructedList - desiredList,
+  } as const;
 }
